@@ -1,4 +1,4 @@
-package pl.podswietlacz;
+package pl.podswietlacz.client;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
