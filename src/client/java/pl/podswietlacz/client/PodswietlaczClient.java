@@ -19,6 +19,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.FormattedCharSequence;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,8 +41,15 @@ public class PodswietlaczClient implements ClientModInitializer {
     private static final List<String> BANNED_PHRASES = new ArrayList<>();
     private static final LinkedList<AlertEntry> MINI_CHAT = new LinkedList<>();
 
+    private static final Set<String> IGNORED_PREFIXES = Set.of(
+        "gracz", "vip", "svip", "mvip", "sponsor", "elita", "legenda",
+        "admin", "mod", "moderator", "helper", "kidmod", "wlasciciel", "headadmin", "zarzad",
+        "serwer", "server", "info", "informacja", "ogloszenie", "alert", "system", "konsola", "sklep", "event"
+    );
+
     private static String lastSender = "";
     private static int consecutiveMessages = 0;
+    private static long lastMessageTime = 0L;
 
     private static final Pattern STRETCH_PATTERN = Pattern.compile("(.{1,6}?)\\1{3,}", Pattern.CASE_INSENSITIVE);
 
@@ -118,23 +127,25 @@ public class PodswietlaczClient implements ClientModInitializer {
 
     private Component processIncomingMessage(Component original) {
         String raw = original.getString();
-        if (raw.startsWith("[Podświetlacz]") || raw.startsWith("[FRAZA]") || raw.startsWith("[SPAM") || raw.startsWith("[PRZECIĄGANIE]")) {
+        if (raw.startsWith("[Podświetlacz]") || raw.startsWith("[FRAZA]") || raw.startsWith("[SPAM") || raw.startsWith("[ZNAKI]")) {
             return original;
         }
 
         String sender = extractSender(raw);
         String content = extractContent(raw);
 
+        long now = System.currentTimeMillis();
         if (!sender.isEmpty()) {
-            if (sender.equalsIgnoreCase(lastSender)) {
+            if (sender.equalsIgnoreCase(lastSender) && (now - lastMessageTime) < 30_000L) {
                 consecutiveMessages++;
             } else {
                 lastSender = sender;
                 consecutiveMessages = 1;
             }
+            lastMessageTime = now;
         }
 
-        boolean isSpam = consecutiveMessages >= 6;
+        boolean isSpam = !sender.isEmpty() && consecutiveMessages >= 6;
         boolean isStretch = hasStretchedText(content);
         boolean isBanned = hasBannedPhrase(content);
 
@@ -152,7 +163,7 @@ public class PodswietlaczClient implements ClientModInitializer {
             tag = "[SPAM x" + consecutiveMessages + "] ";
         } else {
             highlightColor = ChatFormatting.LIGHT_PURPLE;
-            tag = "[PRZECIĄGANIE] ";
+            tag = "[ZNAKI] ";
         }
 
         MutableComponent highlighted = Component.literal(tag).withStyle(highlightColor, ChatFormatting.BOLD)
@@ -189,22 +200,28 @@ public class PodswietlaczClient implements ClientModInitializer {
     }
 
     private String extractSender(String raw) {
-        int sepIdx = findSeparatorIndex(raw);
-        if (sepIdx > 0 && sepIdx < 50) {
+        int sepIdx = findMessageSeparatorIndex(raw);
+        if (sepIdx > 0 && sepIdx < 60) {
             String prefix = raw.substring(0, sepIdx).trim();
             String[] parts = prefix.split("\\s+");
-            return parts[parts.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
+            String candidate = parts[parts.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
+            if (isValidPlayerNick(candidate)) {
+                return candidate;
+            }
         }
         int angleEnd = raw.indexOf('>');
         if (raw.startsWith("<") && angleEnd > 1 && angleEnd < 30) {
-            return raw.substring(1, angleEnd).replaceAll("[^a-zA-Z0-9_]", "");
+            String candidate = raw.substring(1, angleEnd).replaceAll("[^a-zA-Z0-9_]", "");
+            if (isValidPlayerNick(candidate)) {
+                return candidate;
+            }
         }
         return "";
     }
 
     private String extractContent(String raw) {
-        int sepIdx = findSeparatorIndex(raw);
-        if (sepIdx > 0 && sepIdx < 50) {
+        int sepIdx = findMessageSeparatorIndex(raw);
+        if (sepIdx > 0 && sepIdx < 60) {
             return raw.substring(sepIdx + 1).trim();
         }
         int angleEnd = raw.indexOf('>');
@@ -214,10 +231,30 @@ public class PodswietlaczClient implements ClientModInitializer {
         return raw;
     }
 
-    private int findSeparatorIndex(String raw) {
+    private int findMessageSeparatorIndex(String raw) {
         int arrowIdx = raw.indexOf('»');
-        if (arrowIdx > 0) return arrowIdx;
-        return raw.indexOf(':');
+        int colonIdx = raw.indexOf(':');
+
+        if (arrowIdx > 0 && colonIdx > arrowIdx && colonIdx < 60) {
+            String between = raw.substring(arrowIdx + 1, colonIdx).trim();
+            String[] parts = between.split("\\s+");
+            String candidate = parts[parts.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
+            if (isValidPlayerNick(candidate)) {
+                return colonIdx;
+            }
+        }
+        if (arrowIdx > 0 && arrowIdx < 60) {
+            return arrowIdx;
+        }
+        if (colonIdx > 0 && colonIdx < 60) {
+            return colonIdx;
+        }
+        return -1;
+    }
+
+    private boolean isValidPlayerNick(String nick) {
+        if (nick.length() < 3 || nick.length() > 16) return false;
+        return !IGNORED_PREFIXES.contains(nick.toLowerCase(Locale.ROOT));
     }
 
     private void addToMiniChat(Component msg) {
@@ -251,6 +288,7 @@ public class PodswietlaczClient implements ClientModInitializer {
         int screenHeight = client.getWindow().getGuiScaledHeight();
 
         float scale = 0.8f;
+        int maxBoxWidth = 310;
         int baseX = 4;
         int baseY = screenHeight - 195;
 
@@ -258,16 +296,25 @@ public class PodswietlaczClient implements ClientModInitializer {
         graphics.pose().scale(scale, scale);
 
         int scaledX = (int) (baseX / scale);
-        int currentY = (int) (baseY / scale);
+        int bottomY = (int) (baseY / scale);
 
-        int headerY = currentY - (visible.size() * 11) - 12;
-        graphics.fill(scaledX - 2, headerY - 2, scaledX + 330, currentY + 10, 0x77000000);
+        List<FormattedCharSequence> allLinesTopToBottom = new ArrayList<>();
+        for (int i = visible.size() - 1; i >= 0; i--) {
+            List<FormattedCharSequence> wrapped = font.split(visible.get(i).message(), maxBoxWidth - 8);
+            allLinesTopToBottom.addAll(wrapped);
+        }
+
+        int lineHeight = 10;
+        int totalTextHeight = allLinesTopToBottom.size() * lineHeight;
+        int topTextY = bottomY - totalTextHeight;
+        int headerY = topTextY - 12;
+
+        graphics.fill(scaledX - 3, headerY - 3, scaledX + maxBoxWidth, bottomY + 3, 0x88000000);
         graphics.drawString(font, Component.literal("▲ PODŚWIETLONE WIADOMOŚCI").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), scaledX, headerY, 0xFFFFFFFF);
 
-        for (int i = visible.size() - 1; i >= 0; i--) {
-            AlertEntry entry = visible.get(i);
-            int y = currentY - ((visible.size() - 1 - i) * 11);
-            graphics.drawString(font, entry.message(), scaledX, y, 0xFFFFFFFF);
+        for (int i = 0; i < allLinesTopToBottom.size(); i++) {
+            int y = topTextY + (i * lineHeight);
+            graphics.drawString(font, allLinesTopToBottom.get(i), scaledX, y, 0xFFFFFFFF);
         }
 
         graphics.pose().popMatrix();
