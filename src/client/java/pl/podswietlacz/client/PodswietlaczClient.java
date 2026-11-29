@@ -88,17 +88,13 @@ public class PodswietlaczClient implements ClientModInitializer {
                         }
                         return 1;
                     }))
-            );
-        });
+                   });
 
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
             if (overlay) return message;
             return processIncomingMessage(message);
         });
 
-        ClientReceiveMessageEvents.MODIFY_CHAT.register((message, signedMessage, sender, params, receptionTimestamp) -> {
-            return processIncomingMessage(message);
-        });
 
         HudElementRegistry.addLast(
             Identifier.fromNamespaceAndPath("podswietlacz", "mini_chat"),
