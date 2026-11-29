@@ -46,7 +46,7 @@ public class PodswietlaczClient implements ClientModInitializer {
 
     private record AlertEntry(Component message, long timestamp) {}
 
-    @Override
+        @Override
     public void onInitializeClient() {
         loadPhrases();
 
@@ -65,7 +65,9 @@ public class PodswietlaczClient implements ClientModInitializer {
                                 ctx.getSource().sendFeedback(Component.literal("[Podświetlacz] Ta fraza już jest na liście.").withStyle(ChatFormatting.RED));
                             }
                             return 1;
-                        })))
+                        })
+                    )
+                )
                 .then(ClientCommandManager.literal("usun")
                     .then(ClientCommandManager.argument("fraza", StringArgumentType.greedyString())
                         .executes(ctx -> {
@@ -78,7 +80,9 @@ public class PodswietlaczClient implements ClientModInitializer {
                                 ctx.getSource().sendFeedback(Component.literal("[Podświetlacz] Nie znaleziono takiej frazy.").withStyle(ChatFormatting.RED));
                             }
                             return 1;
-                        })))
+                        })
+                    )
+                )
                 .then(ClientCommandManager.literal("lista")
                     .executes(ctx -> {
                         if (BANNED_PHRASES.isEmpty()) {
@@ -87,20 +91,22 @@ public class PodswietlaczClient implements ClientModInitializer {
                             ctx.getSource().sendFeedback(Component.literal("[Podświetlacz] Zakazane frazy: " + String.join(", ", BANNED_PHRASES)).withStyle(ChatFormatting.AQUA));
                         }
                         return 1;
-                    }));
-                   });
+                    })
+                )
+            );
+        });
 
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
             if (overlay) return message;
             return processIncomingMessage(message);
         });
 
-
         HudElementRegistry.addLast(
             Identifier.fromNamespaceAndPath("podswietlacz", "mini_chat"),
             (graphics, deltaTracker) -> renderMiniChat(graphics)
         );
     }
+
 
     private Component processIncomingMessage(Component original) {
         String raw = original.getString();
