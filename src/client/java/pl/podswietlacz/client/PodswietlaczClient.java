@@ -46,7 +46,7 @@ public class PodswietlaczClient implements ClientModInitializer {
 
     private record AlertEntry(Component message, long timestamp) {}
 
-        @Override
+    @Override
     public void onInitializeClient() {
         loadPhrases();
 
@@ -96,6 +96,15 @@ public class PodswietlaczClient implements ClientModInitializer {
             );
         });
 
+        ClientReceiveMessageEvents.ALLOW_CHAT.register((message, signedMessage, sender, params, receptionTimestamp) -> {
+            Component modified = processIncomingMessage(message);
+            if (modified != message) {
+                Minecraft.getInstance().gui.getChat().addMessage(modified);
+                return false;
+            }
+            return true;
+        });
+
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
             if (overlay) return message;
             return processIncomingMessage(message);
@@ -107,10 +116,11 @@ public class PodswietlaczClient implements ClientModInitializer {
         );
     }
 
-
     private Component processIncomingMessage(Component original) {
         String raw = original.getString();
-        if (raw.startsWith("[Podświetlacz]")) return original;
+        if (raw.startsWith("[Podświetlacz]") || raw.startsWith("[FRAZA]") || raw.startsWith("[SPAM") || raw.startsWith("[PRZECIĄGANIE]")) {
+            return original;
+        }
 
         String sender = extractSender(raw);
         String content = extractContent(raw);
@@ -179,9 +189,9 @@ public class PodswietlaczClient implements ClientModInitializer {
     }
 
     private String extractSender(String raw) {
-        int colonIdx = raw.indexOf(':');
-        if (colonIdx > 0 && colonIdx < 45) {
-            String prefix = raw.substring(0, colonIdx).trim();
+        int sepIdx = findSeparatorIndex(raw);
+        if (sepIdx > 0 && sepIdx < 50) {
+            String prefix = raw.substring(0, sepIdx).trim();
             String[] parts = prefix.split("\\s+");
             return parts[parts.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
         }
@@ -193,15 +203,21 @@ public class PodswietlaczClient implements ClientModInitializer {
     }
 
     private String extractContent(String raw) {
-        int colonIdx = raw.indexOf(':');
-        if (colonIdx > 0 && colonIdx < 45) {
-            return raw.substring(colonIdx + 1).trim();
+        int sepIdx = findSeparatorIndex(raw);
+        if (sepIdx > 0 && sepIdx < 50) {
+            return raw.substring(sepIdx + 1).trim();
         }
         int angleEnd = raw.indexOf('>');
         if (raw.startsWith("<") && angleEnd > 1 && angleEnd < 30) {
             return raw.substring(angleEnd + 1).trim();
         }
         return raw;
+    }
+
+    private int findSeparatorIndex(String raw) {
+        int arrowIdx = raw.indexOf('»');
+        if (arrowIdx > 0) return arrowIdx;
+        return raw.indexOf(':');
     }
 
     private void addToMiniChat(Component msg) {
