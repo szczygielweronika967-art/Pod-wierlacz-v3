@@ -9,6 +9,8 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -30,7 +32,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class PodswietlaczClient implements ClientModInitializer {
@@ -41,7 +42,7 @@ public class PodswietlaczClient implements ClientModInitializer {
     private static final List<String> BANNED_PHRASES = new ArrayList<>();
     private static final LinkedList<AlertEntry> MINI_CHAT = new LinkedList<>();
 
-    private static final Set<String> IGNORED_PREFIXES = Set.of(
+    private static final Set<String> IGNORED_WORDS = Set.of(
         "gracz", "vip", "svip", "mvip", "sponsor", "elita", "legenda",
         "admin", "mod", "moderator", "helper", "kidmod", "wlasciciel", "headadmin", "zarzad",
         "serwer", "server", "info", "informacja", "ogloszenie", "alert", "system", "konsola", "sklep", "event"
@@ -49,9 +50,14 @@ public class PodswietlaczClient implements ClientModInitializer {
 
     private static String lastSender = "";
     private static int consecutiveMessages = 0;
-    private static long lastMessageTime = 0L;
+    private static int scrollOffset = 0;
 
-    private static final Pattern STRETCH_PATTERN = Pattern.compile("(.{1,6}?)\\1{3,}", Pattern.CASE_INSENSITIVE);
+    private static int boxLeft = 4;
+    private static int boxTop = 10;
+    private static int boxRight = 260;
+    private static int boxBottom = 100;
+
+    private static final Pattern REPEAT_20_PATTERN = Pattern.compile("(.{1,12}?)(?:\\s*\\1){19,}", Pattern.CASE_INSENSITIVE);
 
     private record AlertEntry(Component message, long timestamp) {}
 
@@ -105,6 +111,23 @@ public class PodswietlaczClient implements ClientModInitializer {
             );
         });
 
+        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+            if (screen instanceof ChatScreen) {
+                scrollOffset = 0;
+                ScreenMouseEvents.allowMouseScroll(screen).register((scr, mouseX, mouseY, horizontalAmount, verticalAmount) -> {
+                    if (mouseX >= boxLeft && mouseX <= boxRight && mouseY >= boxTop - 15 && mouseY <= boxBottom + 5) {
+                        if (verticalAmount > 0) {
+                            scrollOffset++;
+                        } else if (verticalAmount < 0 && scrollOffset > 0) {
+                            scrollOffset--;
+                        }
+                        return false;
+                    }
+                    return true;
+                });
+            }
+        });
+
         ClientReceiveMessageEvents.ALLOW_CHAT.register((message, signedMessage, sender, params, receptionTimestamp) -> {
             Component modified = processIncomingMessage(message);
             if (modified != message) {
@@ -126,27 +149,28 @@ public class PodswietlaczClient implements ClientModInitializer {
     }
 
     private Component processIncomingMessage(Component original) {
-        String raw = original.getString();
-        if (raw.startsWith("[Podświetlacz]") || raw.startsWith("[FRAZA]") || raw.startsWith("[SPAM") || raw.startsWith("[ZNAKI]")) {
+        String clean = original.getString().replaceAll("§.", "");
+        if (clean.startsWith("[Podświetlacz]") || clean.startsWith("[FRAZA]") || clean.startsWith("[SPAM") || clean.startsWith("[ZNAKI]")) {
             return original;
         }
 
-        String sender = extractSender(raw);
-        String content = extractContent(raw);
+        String sender = extractSender(clean);
+        String content = extractContent(clean);
 
-        long now = System.currentTimeMillis();
         if (!sender.isEmpty()) {
-            if (sender.equalsIgnoreCase(lastSender) && (now - lastMessageTime) < 30_000L) {
+            if (sender.equalsIgnoreCase(lastSender)) {
                 consecutiveMessages++;
             } else {
                 lastSender = sender;
                 consecutiveMessages = 1;
             }
-            lastMessageTime = now;
+        } else {
+            lastSender = "";
+            consecutiveMessages = 0;
         }
 
         boolean isSpam = !sender.isEmpty() && consecutiveMessages >= 6;
-        boolean isStretch = hasStretchedText(content);
+        boolean isStretch = REPEAT_20_PATTERN.matcher(content).find();
         boolean isBanned = hasBannedPhrase(content);
 
         if (!isSpam && !isStretch && !isBanned) {
@@ -167,7 +191,7 @@ public class PodswietlaczClient implements ClientModInitializer {
         }
 
         MutableComponent highlighted = Component.literal(tag).withStyle(highlightColor, ChatFormatting.BOLD)
-            .append(Component.literal(raw).withStyle(highlightColor));
+            .append(Component.literal(clean).withStyle(highlightColor));
 
         addToMiniChat(highlighted);
 
@@ -177,16 +201,6 @@ public class PodswietlaczClient implements ClientModInitializer {
         }
 
         return highlighted;
-    }
-
-    private boolean hasStretchedText(String text) {
-        Matcher matcher = STRETCH_PATTERN.matcher(text);
-        while (matcher.find()) {
-            if (matcher.group(0).length() >= 20) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private boolean hasBannedPhrase(String text) {
@@ -199,68 +213,56 @@ public class PodswietlaczClient implements ClientModInitializer {
         return false;
     }
 
-    private String extractSender(String raw) {
-        int sepIdx = findMessageSeparatorIndex(raw);
+    private String extractSender(String clean) {
+        int sepIdx = findSeparator(clean);
         if (sepIdx > 0 && sepIdx < 60) {
-            String prefix = raw.substring(0, sepIdx).trim();
-            String[] parts = prefix.split("\\s+");
-            String candidate = parts[parts.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
-            if (isValidPlayerNick(candidate)) {
-                return candidate;
-            }
+            String before = clean.substring(0, sepIdx).trim();
+            String[] words = before.split("\\s+");
+            String candidate = words[words.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
+            if (isValidNick(candidate)) return candidate;
         }
-        int angleEnd = raw.indexOf('>');
-        if (raw.startsWith("<") && angleEnd > 1 && angleEnd < 30) {
-            String candidate = raw.substring(1, angleEnd).replaceAll("[^a-zA-Z0-9_]", "");
-            if (isValidPlayerNick(candidate)) {
-                return candidate;
-            }
+        int angleEnd = clean.indexOf('>');
+        if (clean.startsWith("<") && angleEnd > 1 && angleEnd < 30) {
+            String candidate = clean.substring(1, angleEnd).replaceAll("[^a-zA-Z0-9_]", "");
+            if (isValidNick(candidate)) return candidate;
         }
         return "";
     }
 
-    private String extractContent(String raw) {
-        int sepIdx = findMessageSeparatorIndex(raw);
+    private String extractContent(String clean) {
+        int sepIdx = findSeparator(clean);
         if (sepIdx > 0 && sepIdx < 60) {
-            return raw.substring(sepIdx + 1).trim();
+            return clean.substring(sepIdx + 1).trim();
         }
-        int angleEnd = raw.indexOf('>');
-        if (raw.startsWith("<") && angleEnd > 1 && angleEnd < 30) {
-            return raw.substring(angleEnd + 1).trim();
+        int angleEnd = clean.indexOf('>');
+        if (clean.startsWith("<") && angleEnd > 1 && angleEnd < 30) {
+            return clean.substring(angleEnd + 1).trim();
         }
-        return raw;
+        return clean;
     }
 
-    private int findMessageSeparatorIndex(String raw) {
-        int arrowIdx = raw.indexOf('»');
-        int colonIdx = raw.indexOf(':');
-
-        if (arrowIdx > 0 && colonIdx > arrowIdx && colonIdx < 60) {
-            String between = raw.substring(arrowIdx + 1, colonIdx).trim();
-            String[] parts = between.split("\\s+");
-            String candidate = parts[parts.length - 1].replaceAll("[^a-zA-Z0-9_]", "");
-            if (isValidPlayerNick(candidate)) {
-                return colonIdx;
-            }
+    private int findSeparator(String clean) {
+        int firstArrow = clean.indexOf('»');
+        if (firstArrow > 0 && firstArrow < 60) {
+            int secondArrow = clean.indexOf('»', firstArrow + 1);
+            if (secondArrow > firstArrow && secondArrow < 60) return secondArrow;
+            int colonAfter = clean.indexOf(':', firstArrow + 1);
+            if (colonAfter > firstArrow && colonAfter < 60) return colonAfter;
+            return firstArrow;
         }
-        if (arrowIdx > 0 && arrowIdx < 60) {
-            return arrowIdx;
-        }
-        if (colonIdx > 0 && colonIdx < 60) {
-            return colonIdx;
-        }
-        return -1;
+        int colon = clean.indexOf(':');
+        return (colon > 0 && colon < 60) ? colon : -1;
     }
 
-    private boolean isValidPlayerNick(String nick) {
+    private boolean isValidNick(String nick) {
         if (nick.length() < 3 || nick.length() > 16) return false;
-        return !IGNORED_PREFIXES.contains(nick.toLowerCase(Locale.ROOT));
+        return !IGNORED_WORDS.contains(nick.toLowerCase(Locale.ROOT));
     }
 
     private void addToMiniChat(Component msg) {
         synchronized (MINI_CHAT) {
             MINI_CHAT.addFirst(new AlertEntry(msg, System.currentTimeMillis()));
-            while (MINI_CHAT.size() > 8) {
+            while (MINI_CHAT.size() > 50) {
                 MINI_CHAT.removeLast();
             }
         }
@@ -273,48 +275,62 @@ public class PodswietlaczClient implements ClientModInitializer {
         boolean chatOpen = client.screen instanceof ChatScreen;
         long now = System.currentTimeMillis();
 
-        List<AlertEntry> visible = new ArrayList<>();
+        List<AlertEntry> entries = new ArrayList<>();
         synchronized (MINI_CHAT) {
             for (AlertEntry entry : MINI_CHAT) {
                 if (chatOpen || (now - entry.timestamp()) < 25_000L) {
-                    visible.add(entry);
+                    entries.add(entry);
                 }
             }
         }
 
-        if (visible.isEmpty()) return;
+        if (entries.isEmpty()) return;
 
         Font font = client.font;
         int screenHeight = client.getWindow().getGuiScaledHeight();
 
         float scale = 0.8f;
-        int maxBoxWidth = 310;
+        int boxWidth = 310;
         int baseX = 4;
         int baseY = screenHeight - 195;
+
+        List<FormattedCharSequence> allLines = new ArrayList<>();
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            allLines.addAll(font.split(entries.get(i).message(), boxWidth - 8));
+        }
+
+        int maxVisible = 8;
+        int maxScroll = Math.max(0, allLines.size() - maxVisible);
+        if (!chatOpen) scrollOffset = 0;
+        if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+
+        int endIdx = allLines.size() - scrollOffset;
+        int startIdx = Math.max(0, endIdx - maxVisible);
+        List<FormattedCharSequence> visibleLines = allLines.subList(startIdx, endIdx);
+
+        int lineHeight = 10;
+        int totalHeight = visibleLines.size() * lineHeight;
+        int scaledX = (int) (baseX / scale);
+        int bottomY = (int) (baseY / scale);
+        int topTextY = bottomY - totalHeight;
+        int headerY = topTextY - 12;
+
+        boxLeft = baseX - 3;
+        boxTop = (int) ((headerY - 3) * scale);
+        boxRight = (int) ((scaledX + boxWidth) * scale);
+        boxBottom = (int) ((bottomY + 3) * scale);
 
         graphics.pose().pushMatrix();
         graphics.pose().scale(scale, scale);
 
-        int scaledX = (int) (baseX / scale);
-        int bottomY = (int) (baseY / scale);
+        graphics.fill(scaledX - 3, headerY - 3, scaledX + boxWidth, bottomY + 3, 0x99000000);
+        String title = chatOpen && maxScroll > 0
+            ? "▲ PODŚWIETLONE (kółko myszy: +" + scrollOffset + "/" + maxScroll + ")"
+            : "▲ PODŚWIETLONE WIADOMOŚCI";
+        graphics.drawString(font, Component.literal(title).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), scaledX, headerY, 0xFFFFFFFF);
 
-        List<FormattedCharSequence> allLinesTopToBottom = new ArrayList<>();
-        for (int i = visible.size() - 1; i >= 0; i--) {
-            List<FormattedCharSequence> wrapped = font.split(visible.get(i).message(), maxBoxWidth - 8);
-            allLinesTopToBottom.addAll(wrapped);
-        }
-
-        int lineHeight = 10;
-        int totalTextHeight = allLinesTopToBottom.size() * lineHeight;
-        int topTextY = bottomY - totalTextHeight;
-        int headerY = topTextY - 12;
-
-        graphics.fill(scaledX - 3, headerY - 3, scaledX + maxBoxWidth, bottomY + 3, 0x88000000);
-        graphics.drawString(font, Component.literal("▲ PODŚWIETLONE WIADOMOŚCI").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), scaledX, headerY, 0xFFFFFFFF);
-
-        for (int i = 0; i < allLinesTopToBottom.size(); i++) {
-            int y = topTextY + (i * lineHeight);
-            graphics.drawString(font, allLinesTopToBottom.get(i), scaledX, y, 0xFFFFFFFF);
+        for (int i = 0; i < visibleLines.size(); i++) {
+            graphics.drawString(font, visibleLines.get(i), scaledX, topTextY + (i * lineHeight), 0xFFFFFFFF);
         }
 
         graphics.pose().popMatrix();
