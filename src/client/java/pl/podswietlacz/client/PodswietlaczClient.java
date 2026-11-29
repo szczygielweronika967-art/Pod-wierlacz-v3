@@ -51,6 +51,7 @@ public class PodswietlaczClient implements ClientModInitializer {
     private static String lastSender = "";
     private static String lastContent = "";
     private static int consecutiveMessages = 0;
+    private static int scrollOffset = 0;
 
 
     private static int boxLeft = 4;
