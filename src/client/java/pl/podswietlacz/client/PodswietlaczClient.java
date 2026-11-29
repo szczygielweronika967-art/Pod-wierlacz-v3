@@ -87,7 +87,7 @@ public class PodswietlaczClient implements ClientModInitializer {
                             ctx.getSource().sendFeedback(Component.literal("[Podświetlacz] Zakazane frazy: " + String.join(", ", BANNED_PHRASES)).withStyle(ChatFormatting.AQUA));
                         }
                         return 1;
-                    }))
+                    })))
                    });
 
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
