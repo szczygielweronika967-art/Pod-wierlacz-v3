@@ -49,8 +49,9 @@ public class PodswietlaczClient implements ClientModInitializer {
     );
 
     private static String lastSender = "";
+    private static String lastContent = "";
     private static int consecutiveMessages = 0;
-    private static int scrollOffset = 0;
+
 
     private static int boxLeft = 4;
     private static int boxTop = 10;
@@ -158,16 +159,19 @@ public class PodswietlaczClient implements ClientModInitializer {
         String content = extractContent(clean);
 
         if (!sender.isEmpty()) {
-            if (sender.equalsIgnoreCase(lastSender)) {
+            if (sender.equalsIgnoreCase(lastSender) && content.equalsIgnoreCase(lastContent)) {
                 consecutiveMessages++;
             } else {
                 lastSender = sender;
+                lastContent = content;
                 consecutiveMessages = 1;
             }
         } else {
             lastSender = "";
+            lastContent = "";
             consecutiveMessages = 0;
         }
+
 
         boolean isSpam = !sender.isEmpty() && consecutiveMessages >= 6;
         boolean isStretch = REPEAT_20_PATTERN.matcher(content).find();
